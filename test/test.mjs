@@ -164,6 +164,7 @@ try {
     assert.ok(text.includes('## 本章规则'))
     assert.ok(!text.includes('四个字段缺一'), 'template notes leaked into the world section')
     assert.ok(!text.includes('。；'), 'double punctuation in the rule line')
+    assert.equal(text.split('借条只有在双方都承认时才能兑现').length - 1, 1, 'declared rule duplicated in the world section')
     assert.ok(text.includes('R1'))
     assert.ok(text.includes('02-结构/章/第001章.md'))
     assert.ok(text.length <= 3500 + 40)
