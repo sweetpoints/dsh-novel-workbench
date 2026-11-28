@@ -129,7 +129,7 @@ function nextActions(project, report) {
   } else if (current === 0) {
     actions.push('从 novel_brief chapter=1 生成本章上下文卡，再写正文')
   } else if (missingNext) {
-    actions.push(`补第 ${next} 章细纲，再继续写`)
+    actions.push(`建第 ${next} 章章节卡，再继续写`)
   } else {
     actions.push(`用 novel_brief chapter=${next} 生成本章上下文卡`)
   }
@@ -156,7 +156,7 @@ function renderInit(value) {
     `- 模板文件：${value.created.length} 个（设定 / 结构 / 追踪 / 审校）`,
     `- 正文目录：${value.chapterDir}（文件名固定为 第001章.md）`,
     '',
-    '下一步：先写 `00-立项.md` 的一句话故事与核心冲突，再补第 1 章章纲，然后 `novel_brief chapter=1`。',
+    '下一步：先写 `00-立项.md` 的一句话故事与核心冲突，再建第 1 章章节卡，然后 `novel_brief chapter=1`。',
   ]
   return [{ type: 'text', text: lines.join('\n') }]
 }
