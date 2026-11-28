@@ -118,14 +118,14 @@ function nextActions(project, report) {
   const actions = []
   const current = project.current
   const next = current + 1
-  const missingNext = !project.outline.some(row => row.n === next)
+  const missingNext = !project.cards.some(card => card.n === next)
 
   if (report.counts.error > 0) {
     const first = report.issues.find(entry => entry.severity === 'error')
     actions.push(`先消除 error：${first.message}`)
   }
-  if (project.outline.length === 0) {
-    actions.push('章纲为空：先补第 1 章的四节点（目标/转折/钩子/回应对接）')
+  if (project.cards.length === 0) {
+    actions.push('还没有章节卡：先建第 1 章卡，填四节点（目标/转折/钩子/回应对接）')
   } else if (current === 0) {
     actions.push('从 novel_brief chapter=1 生成本章上下文卡，再写正文')
   } else if (missingNext) {
@@ -136,11 +136,13 @@ function nextActions(project, report) {
   if (report.summary.overdueForeshadows > 0) {
     actions.push(`有 ${report.summary.overdueForeshadows} 条超期伏笔：安排回收或改计划章`)
   }
-  const last = project.ledger.find(entry => entry.n === current)
-  if (current > 0 && last === undefined) {
-    actions.push(`补第 ${current} 章总表行（标题/状态/摘要/出场人物）`)
-  } else if (current > 0 && last !== undefined && last.status !== '定稿') {
-    actions.push(`审校第 ${current} 章（总表状态：${last.status || '空'}）`)
+  const lastCard = project.cards.find(card => card.n === current)
+  if (current > 0 && lastCard === undefined) {
+    actions.push(`补第 ${current} 章章节卡（四节点 + 本章事实）`)
+  } else if (current > 0 && lastCard !== undefined && lastCard.summary === '') {
+    actions.push(`回填第 ${current} 章“本章事实”的摘要`)
+  } else if (current > 0 && lastCard !== undefined && lastCard.status !== '定稿') {
+    actions.push(`审校第 ${current} 章（章节卡状态：${lastCard.status || '空'}）`)
   }
   return actions.slice(0, 5)
 }
@@ -166,7 +168,7 @@ function renderStatus(value) {
     '',
     `- 正文：${value.chapters} 章 / ${number(value.words)} 字`,
     value.lastChapter.n === 0 ? '- 最近一章：尚无' : `- 最近一章：第 ${value.lastChapter.n} 章${value.lastChapter.title ? `《${value.lastChapter.title}》` : ''}（${value.lastChapter.status || '未标状态'}）`,
-    `- 章纲：${value.outlineRows} 行；下一章：第 ${value.nextChapter} 章${value.nextPlanned ? '' : '（章纲缺）'}`,
+    `- 章节卡：${value.cards} 张；下一章：第 ${value.nextChapter} 章${value.nextPlanned ? '' : '（缺卡）'}`,
     `- 伏笔：${value.openForeshadows} 条未收，${value.overdueForeshadows} 条超期`,
   ]
   if (value.missing.length > 0) {
@@ -203,7 +205,7 @@ function renderBrief(value) {
 export function createTools(ctx) {
   const initTool = {
     name: 'novel_init',
-    description: 'Scaffold a long-novel project: a fixed Markdown tree for premise, world, style, characters, outline, volume plan, chapter ledger, foreshadowing ledger, revision checklist, and a working folder (decision log, material, drafts, audit reports). Refuses a non-empty directory. Then fill 00-立项.md, add chapter-outline rows, and call novel_brief.',
+    description: 'Scaffold a long-novel project: a fixed Markdown tree for premise, world, style, characters, full-book structure, volume plan, per-chapter cards (one file per chapter), chapter ledger index, foreshadowing ledger, revision checklist, and a working folder (decision log, material, drafts, audit reports). Refuses a non-empty directory. Then fill 00-立项.md, create a chapter card per chapter, and call novel_brief.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -268,7 +270,7 @@ export function createTools(ctx) {
 
   const statusTool = {
     name: 'novel_status',
-    description: 'Read a project and report progress: chapters and words, the last chapter, the next chapter and whether its outline row exists, open and overdue foreshadows, missing files, and the next actions. Read-only.',
+    description: 'Read a project and report progress: chapters and words, the last chapter, the next chapter and whether its card exists, open and overdue foreshadows, missing files, and the next actions. Read-only.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -286,7 +288,7 @@ export function createTools(ctx) {
           genre: { type: 'string' },
           chapters: { type: 'integer' },
           words: { type: 'integer' },
-          outlineRows: { type: 'integer' },
+          cards: { type: 'integer' },
           nextChapter: { type: 'integer' },
           nextPlanned: { type: 'boolean' },
           openForeshadows: { type: 'integer' },
@@ -295,7 +297,7 @@ export function createTools(ctx) {
           missing: { type: 'array', items: { type: 'string' } },
           nextActions: { type: 'array', items: { type: 'string' } },
         },
-        required: ['dir', 'title', 'genre', 'chapters', 'words', 'outlineRows', 'nextChapter', 'nextPlanned', 'openForeshadows', 'overdueForeshadows', 'lastChapter', 'missing', 'nextActions'],
+        required: ['dir', 'title', 'genre', 'chapters', 'words', 'cards', 'nextChapter', 'nextPlanned', 'openForeshadows', 'overdueForeshadows', 'lastChapter', 'missing', 'nextActions'],
       },
       render: (_args, value) => renderStatus(value),
     },
@@ -304,24 +306,23 @@ export function createTools(ctx) {
       const dir = await projectDirectory(ctx, exec, optionalString(args, 'dir'))
       const project = await loadProject(dir)
       const report = audit(project)
-      const last = project.ledger.find(entry => entry.n === project.current)
       const nextChapter = project.current + 1
       return {
         dir,
         title: project.title,
         genre: project.genre,
-        chapters: project.chapters.length,
+        chapters: project.manuscripts.length,
         words: project.totalChars,
-        outlineRows: project.outline.length,
+        cards: project.cards.length,
         nextChapter,
-        nextPlanned: project.outline.some(row => row.n === nextChapter),
+        nextPlanned: project.cards.some(card => card.n === nextChapter),
         openForeshadows: project.foreshadows.filter(item => item.status !== '已收' && item.status !== '失效').length,
         overdueForeshadows: report.summary.overdueForeshadows,
         lastChapter: {
           n: project.current,
-          title: last?.title ?? '',
-          status: last?.status ?? '',
-          chars: project.chapters[project.chapters.length - 1]?.chars ?? 0,
+          title: project.cards.find(card => card.n === project.current)?.title ?? '',
+          status: project.cards.find(card => card.n === project.current)?.status ?? '',
+          chars: project.manuscripts[project.manuscripts.length - 1]?.chars ?? 0,
         },
         missing: project.missing,
         nextActions: nextActions(project, report),
@@ -331,7 +332,7 @@ export function createTools(ctx) {
 
   const checkTool = {
     name: 'novel_check',
-    description: 'Audit a project for continuity defects: chapters without an outline row, chapter-number gaps, ledger rows that do not match chapter files, unanswered chapter hooks, foreshadows that are overdue or have no planned pay-off, word-count drift, and characters absent for too long. Returns issues with severity, code, message, and a fix hint.',
+    description: 'Audit a project for continuity defects: manuscripts without a chapter card, chapter-number gaps, cards without a manuscript, unanswered chapter hooks, foreshadows that are overdue or have no planned pay-off, word-count drift, and characters absent for too long. Returns issues with severity, code, message, and a fix hint.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -375,7 +376,7 @@ export function createTools(ctx) {
 
   const briefTool = {
     name: 'novel_brief',
-    description: 'Build one bounded chapter brief from the project files: the upstream constraints (book premise, volume conflict), the chapter outline row plus its per-chapter fine outline when one exists, the decisions that affect this chapter, the previous two chapters\' summaries, the current state of the POV characters, foreshadows due within two chapters, world rules and taboos, and the style constraints. Use it before writing a chapter so the context is fixed-size instead of the whole manuscript.',
+    description: 'Build one bounded chapter brief from the sharded project files: the upstream constraints (book premise, volume conflict), the chapter card (four fields plus its scene block), the decisions that affect this chapter, the previous two cards\' summaries, the current state of the POV characters, foreshadows due within two chapters, world rules and taboos, and the style constraints. Use it before writing a chapter so the context is fixed-size instead of the whole manuscript.',
     parameters: {
       type: 'object',
       additionalProperties: false,
