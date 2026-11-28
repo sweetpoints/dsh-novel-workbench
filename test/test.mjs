@@ -59,6 +59,7 @@ try {
       '- 钩子：借条被撕',
       '- 回应对接：（开篇）',
       '- 伏笔：F001 埋',
+      '- 规则：R1',
       '',
       '## 场次',
       '',
@@ -160,8 +161,31 @@ try {
     assert.ok(text.includes('### 场次细纲'))
     assert.ok(text.includes('雨夜门口'))
     assert.ok(text.includes('D001'))
+    assert.ok(text.includes('## 本章规则'))
+    assert.ok(text.includes('R1'))
     assert.ok(text.includes('02-结构/章/第001章.md'))
     assert.ok(text.length <= 3500 + 40)
+  })
+
+  await step('rule cards are parsed, audited, and linked to chapters', async () => {
+    const worldPath = join(root, LAYOUT.world)
+    const worldText = await readFile(worldPath, 'utf8')
+    await writeFile(worldPath, worldText.replace('- 代价：调更早的档案要馆长签字，欠一次人情。', '- 代价：'), 'utf8')
+
+    const cardPath = join(root, LAYOUT.cards, '第001章.md')
+    const cardText = await readFile(cardPath, 'utf8')
+    await writeFile(cardPath, cardText.replace('- 规则：R1', '- 规则：R1、R9'), 'utf8')
+
+    const project = await loadProject(root)
+    assert.equal(project.rules.length, 2)
+    assert.equal(project.rules[0].id, 'R1')
+    assert.deepEqual(project.rules[0].keywords, ['借条', '兑现', '签名'])
+
+    const report = audit(project)
+    const codes = report.issues.map(entry => entry.code)
+    assert.ok(codes.includes('RULE_INCOMPLETE'), `codes: ${codes.join(',')}`)
+    assert.ok(codes.includes('CARD_RULE_UNKNOWN'), `codes: ${codes.join(',')}`)
+    assert.ok(codes.includes('RULE_UNUSED'), `codes: ${codes.join(',')}`)
   })
 
   await step('card parser tolerates missing optional fields', async () => {

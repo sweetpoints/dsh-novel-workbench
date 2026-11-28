@@ -196,6 +196,30 @@ function renderCheck(value) {
   return [{ type: 'text', text: lines.join('\n') }]
 }
 
+function renderWorld(value) {
+  const lines = [
+    `# 世界规则：${value.title || '（未命名）'}`,
+    `规则 ${value.counts.rules} · 不完整 ${value.counts.incomplete} · 未使用 ${value.counts.unused} · 正文有但卡未登记 ${value.counts.undeclared}`,
+    '',
+  ]
+  if (value.rules.length === 0) {
+    lines.push('世界设定里还没有 `## 规则` 下的规则卡。')
+  } else {
+    for (const rule of value.rules) {
+      lines.push(`- **${rule.id}** ${rule.title.replace(rule.id, '').trim()}${rule.complete ? '' : '（缺 规则/代价/边界）'}`)
+      if (rule.chapters.length === 0) lines.push('  → 没有任何一章用到它')
+      else lines.push(`  → 出现章：${rule.chapters.slice(0, 8).join('、')}${rule.declared ? '' : '（卡未登记）'}`)
+    }
+  }
+  if (value.issues.length > 0) {
+    lines.push('', '## 问题')
+    for (const entry of value.issues) {
+      lines.push(`- **[${entry.severity}] ${entry.code}** ${entry.message}${entry.hint ? `\n  → ${entry.hint}` : ''}`)
+    }
+  }
+  return [{ type: 'text', text: lines.join('\n') }]
+}
+
 function renderBrief(value) {
   return [{ type: 'text', text: value.text }]
 }
@@ -332,7 +356,7 @@ export function createTools(ctx) {
 
   const checkTool = {
     name: 'novel_check',
-    description: 'Audit a project for continuity defects: manuscripts without a chapter card, chapter-number gaps, cards without a manuscript, unanswered chapter hooks, foreshadows that are overdue or have no planned pay-off, word-count drift, and characters absent for too long. Returns issues with severity, code, message, and a fix hint.',
+    description: 'Audit a project for continuity defects: manuscripts without a chapter card, chapter-number gaps, cards without a manuscript, unanswered chapter hooks, foreshadows that are overdue or have no planned pay-off, world rules that are incomplete, unused, or undeclared on a card, word-count drift, and characters absent for too long. Returns issues with severity, code, message, and a fix hint.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -374,6 +398,72 @@ export function createTools(ctx) {
     },
   }
 
+  const worldTool = {
+    name: 'novel_world',
+    description: 'Audit the world bible as rule cards: every rule needs 规则 (how it works), 代价 (what using it costs), 边界 (what it cannot do), and 关键词 (words that appear in prose). Reports incomplete rules, rules no chapter uses, rules that appear in the manuscript without being declared on a chapter card, and card references to undefined rules.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        dir: { type: 'string', description: '项目根目录，相对当前会话工作目录；省略时用当前工作目录。' },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          dir: { type: 'string' },
+          title: { type: 'string' },
+          counts: { type: 'object' },
+          rules: { type: 'array', items: { type: 'object' } },
+          issues: { type: 'array', items: { type: 'object' } },
+        },
+        required: ['dir', 'title', 'counts', 'rules', 'issues'],
+      },
+      render: (_args, value) => renderWorld(value),
+    },
+    async execute(args, exec) {
+      if (!isRecord(args)) throw new Error('invalid arguments: expected an object')
+      const dir = await projectDirectory(ctx, exec, optionalString(args, 'dir'))
+      const project = await loadProject(dir)
+      const report = audit(project)
+      const ruleCodes = new Set(['RULE_INCOMPLETE', 'RULE_UNUSED', 'RULE_UNREGISTERED', 'RULE_NO_KEYWORDS', 'CARD_RULE_UNKNOWN'])
+      const issues = report.issues.filter(entry => ruleCodes.has(entry.code))
+      const rules = project.rules.map(rule => {
+        const cardChapters = project.cards.filter(card => card.rules.split(/[、,，/;；\s]+/u).includes(rule.id)).map(card => card.n)
+        const proseChapters = project.manuscripts
+          .filter(chapter => rule.keywords.some(keyword => chapter.text.includes(keyword)))
+          .map(chapter => chapter.n)
+        const chapters = [...new Set([...cardChapters, ...proseChapters])].sort((a, b) => a - b)
+        const complete = rule.rule !== '' && rule.cost !== '' && rule.boundary !== ''
+        return {
+          id: rule.id,
+          title: rule.title,
+          complete,
+          rule: rule.rule,
+          cost: rule.cost,
+          boundary: rule.boundary,
+          keywords: rule.keywords,
+          chapters,
+          declared: cardChapters.length > 0,
+        }
+      })
+      return {
+        dir,
+        title: project.title,
+        counts: {
+          rules: rules.length,
+          incomplete: rules.filter(rule => !rule.complete).length,
+          unused: rules.filter(rule => rule.chapters.length === 0).length,
+          undeclared: rules.filter(rule => !rule.declared && rule.chapters.length > 0).length,
+        },
+        rules,
+        issues,
+      }
+    },
+  }
+
   const briefTool = {
     name: 'novel_brief',
     description: 'Build one bounded chapter brief from the sharded project files: the upstream constraints (book premise, volume conflict), the chapter card (four fields plus its scene block), the decisions that affect this chapter, the previous two cards\' summaries, the current state of the POV characters, foreshadows due within two chapters, world rules and taboos, and the style constraints. Use it before writing a chapter so the context is fixed-size instead of the whole manuscript.',
@@ -411,7 +501,7 @@ export function createTools(ctx) {
     },
   }
 
-  return [initTool, statusTool, checkTool, briefTool]
+  return [initTool, statusTool, checkTool, worldTool, briefTool]
 }
 
 /* -------------------------------------------------------------------- skill */
